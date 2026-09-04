@@ -3,7 +3,7 @@ package org.apache.flinkx.api.serializer
 import java.lang.reflect.Modifier
 import scala.annotation.nowarn
 import scala.reflect.runtime.universe._
-import scala.reflect.runtime.{universe, currentMirror => cm}
+import scala.reflect.runtime.universe
 
 private[serializer] trait ConstructorCompat {
 
@@ -32,38 +32,20 @@ private[serializer] trait ConstructorCompat {
       .head
       .asMethod
 
-    val classMirror     = rootMirror.reflectClass(classSymbol)
-    val constructor     = classMirror.reflectConstructor(primaryConstructorSymbol)
-    val claas           = cm.classSymbol(cls)
-    val module          = claas.companion.asModule
-    val im              = cm.reflect(cm.reflectModule(module).instance)
-    val ts              = im.symbol.typeSignature
-    val params          = primaryConstructorSymbol.paramLists.flatten
-    val constructorSize = params.size
-    val defaultValues   = (1 to constructorSize)
-      .flatMap { i =>
-        val defarg = ts.member(TermName(s"$$lessinit$$greater$$default$$$i"))
-        if (defarg != NoSymbol)
-          Some(im.reflectMethod(defarg.asMethod)().asInstanceOf[AnyRef])
-        else None
-      }
+    val classMirror = rootMirror.reflectClass(classSymbol)
+    val constructor = classMirror.reflectConstructor(primaryConstructorSymbol)
+    val params      = primaryConstructorSymbol.paramLists.flatten
 
     // Java reflection is much faster, but it can neither unbox value classes nor tell same-arity constructors apart
     val instantiate: Array[AnyRef] => Any =
-      cls.getDeclaredConstructors.filter(_.getParameterCount == constructorSize) match {
+      cls.getDeclaredConstructors.filter(_.getParameterCount == params.size) match {
         case Array(c) if Modifier.isPublic(c.getModifiers) && !params.exists(p => isValueClass(p.typeSignature)) =>
           args => c.newInstance(args: _*)
         case _ =>
           args => constructor.apply(args: _*)
       }
 
-    (args: Array[AnyRef]) => {
-      // Append default values for missing arguments
-      val allArgs =
-        if (args.length == constructorSize) args
-        else args ++ defaultValues.takeRight(constructorSize - args.length)
-      instantiate(allArgs).asInstanceOf[T]
-    }
+    (args: Array[AnyRef]) => instantiate(args).asInstanceOf[T]
   }
 
   private def isValueClass(tpe: Type): Boolean =

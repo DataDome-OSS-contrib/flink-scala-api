@@ -27,13 +27,6 @@ private[serializer] trait ConstructorCompat:
             e
           )
 
-    // Sort by position, not by name, since string "$10" sorts before "$2"
-    val defaultArgPrefix = "$lessinit$greater$default$"
-    lazy val defaultArgs = cls.getMethods
-      .filter(_.getName.startsWith(defaultArgPrefix))
-      .sortBy(_.getName.stripPrefix(defaultArgPrefix).toInt)
-      .map(_.invoke(null))
-
     val instantiate: Array[AnyRef] => AnyRef =
       if isEnum(constructor) then
         // Apply method is used for enum case classes because it cannot be instantiated by its constructor
@@ -41,14 +34,7 @@ private[serializer] trait ConstructorCompat:
         args => applyMethod.invoke(null, args*)
       else args => constructor.newInstance(args*).asInstanceOf[AnyRef]
 
-    val parameterCount = constructor.getParameterCount
-    (args: Array[AnyRef]) => {
-      // Append default values for missing arguments
-      val allArgs =
-        if args.length == parameterCount then args
-        else args ++ defaultArgs.takeRight(parameterCount - args.length)
-      instantiate(allArgs).asInstanceOf[T]
-    }
+    (args: Array[AnyRef]) => instantiate(args).asInstanceOf[T]
 
   // Enum modifier constant defined in java.lang.reflect.Modifier.ENUM but inaccessible
   private val EnumModifier: Int = 0x00004000
