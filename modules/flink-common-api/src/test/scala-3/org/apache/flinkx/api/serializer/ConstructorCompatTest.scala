@@ -55,7 +55,7 @@ class ConstructorCompatTest extends AnyFlatSpec with Matchers {
   it should "throw when the longest constructor is a secondary constructor" in {
     val constructor = ConstructorCompatImpl.lookupConstructor(classOf[LongestSecondaryConstructor])
     val exception   = intercept[IllegalArgumentException] {
-      constructor.apply(Array.empty)
+      constructor.apply(Array(1.asInstanceOf[AnyRef], "b"))
     }
     exception.getMessage should startWith("wrong number of arguments")
   }
