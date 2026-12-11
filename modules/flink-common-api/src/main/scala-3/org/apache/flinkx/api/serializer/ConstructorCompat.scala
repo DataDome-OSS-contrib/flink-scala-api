@@ -1,6 +1,7 @@
 package org.apache.flinkx.api.serializer
 
 import java.lang.reflect.Constructor
+import scala.reflect.NameTransformer
 import scala.util.control.NonFatal
 
 private[serializer] trait ConstructorCompat:
@@ -8,31 +9,7 @@ private[serializer] trait ConstructorCompat:
   // This is in contrast to Scala 2, which has its own APIs for reflecting on classes.
   // Thus, fallback to Java reflection and look up the constructor matching the required signature.
   final def lookupConstructor[T](cls: Class[T]): Array[AnyRef] => T =
-    // Types of parameters can fail to match when (un)boxing is used.
-    // Say you have a class `final case class Foo(a: String, b: Int)`.
-    // The first parameter is an alias for `java.lang.String`, which the constructor uses.
-    // The second parameter is an alias for `java.lang.Integer`, but the constructor actually takes an unboxed `int`.
-    val constructor =
-      try cls.getConstructors.maxBy(_.getParameterCount)
-      catch
-        case NonFatal(e) =>
-          throw new IllegalArgumentException(
-            s"""
-               |The class ${cls.getSimpleName} does not have a matching constructor.
-               |It could be an instance class, meaning it is not a member of a
-               |toplevel object, or of an object contained in a toplevel object,
-               |therefore it requires an outer instance to be instantiated, but we don't have a
-               |reference to the outer instance. Please consider changing the outer class to an object.
-               |""".stripMargin,
-            e
-          )
-
-    // Sort by position, not by name, since string "$10" sorts before "$2"
-    val defaultArgPrefix = "$lessinit$greater$default$"
-    lazy val defaultArgs = cls.getMethods
-      .filter(_.getName.startsWith(defaultArgPrefix))
-      .sortBy(_.getName.stripPrefix(defaultArgPrefix).toInt)
-      .map(_.invoke(null))
+    val constructor = constructorOf(cls)
 
     val instantiate: Array[AnyRef] => AnyRef =
       if isEnum(constructor) then
@@ -41,14 +18,37 @@ private[serializer] trait ConstructorCompat:
         args => applyMethod.invoke(null, args*)
       else args => constructor.newInstance(args*).asInstanceOf[AnyRef]
 
-    val parameterCount = constructor.getParameterCount
-    (args: Array[AnyRef]) => {
-      // Append default values for missing arguments
-      val allArgs =
-        if args.length == parameterCount then args
-        else args ++ defaultArgs.takeRight(parameterCount - args.length)
-      instantiate(allArgs).asInstanceOf[T]
-    }
+    (args: Array[AnyRef]) => instantiate(args).asInstanceOf[T]
+
+  /** Names of the constructor parameters that [[lookupConstructor]] uses for the given class, in their order. None if
+    * the class file does not record them.
+    */
+  final def lookupFieldNames(cls: Class[?]): Option[Array[String]] =
+    try
+      val parameters = constructorOf(cls).getParameters
+      Option.when(parameters.forall(_.isNamePresent))(
+        parameters.map(parameter => NameTransformer.decode(parameter.getName))
+      )
+    catch case NonFatal(_) => None
+
+  // Types of parameters can fail to match when (un)boxing is used.
+  // Say you have a class `final case class Foo(a: String, b: Int)`.
+  // The first parameter is an alias for `java.lang.String`, which the constructor uses.
+  // The second parameter is an alias for `java.lang.Integer`, but the constructor actually takes an unboxed `int`.
+  private def constructorOf(cls: Class[?]): Constructor[?] =
+    try cls.getConstructors.maxBy(_.getParameterCount)
+    catch
+      case NonFatal(e) =>
+        throw new IllegalArgumentException(
+          s"""
+             |The class ${cls.getSimpleName} does not have a matching constructor.
+             |It could be an instance class, meaning it is not a member of a
+             |toplevel object, or of an object contained in a toplevel object,
+             |therefore it requires an outer instance to be instantiated, but we don't have a
+             |reference to the outer instance. Please consider changing the outer class to an object.
+             |""".stripMargin,
+          e
+        )
 
   // Enum modifier constant defined in java.lang.reflect.Modifier.ENUM but inaccessible
   private val EnumModifier: Int = 0x00004000
@@ -56,3 +56,6 @@ private[serializer] trait ConstructorCompat:
   // Same check in java.lang.reflect.Constructor.acquireConstructorAccessor line 546 that prevents enum instantiation
   private def isEnum(constructor: Constructor[_]): Boolean =
     (constructor.getDeclaringClass.getModifiers & EnumModifier) != 0
+
+/** Reads the constructor of a case class outside its serializer, for example from its snapshot. */
+private[api] object ConstructorCompat extends ConstructorCompat
