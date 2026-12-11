@@ -46,29 +46,29 @@ class ScalaCaseClassSerializerSnapshotTest extends AnyFlatSpec with Matchers {
   }
 
   it should "be compatibleAfterMigration when a field becomes @nullable" in {
-    val registered = serializerOf(nullable(intSer)).snapshotConfiguration()
-    val restored   = savepointed[Evolved](serializerOf(intSer))
+    val registered = serializerOf(stringSer, nullable(intSer)).snapshotConfiguration()
+    val restored   = savepointed[Evolved](serializerOf(stringSer, intSer))
 
     registered.resolveSchemaCompatibility(restored) shouldBe Symbol("compatibleAfterMigration")
   }
 
   it should "be compatibleAfterMigration when a field is no longer @nullable and its serializer supports null" in {
-    val registered = serializerOf(stringSer).snapshotConfiguration()
-    val restored   = savepointed[Evolved](serializerOf(nullable(stringSer)))
+    val registered = serializerOf(stringSer, intSer).snapshotConfiguration()
+    val restored   = savepointed[Evolved](serializerOf(nullable(stringSer), intSer))
 
     registered.resolveSchemaCompatibility(restored) shouldBe Symbol("compatibleAfterMigration")
   }
 
   it should "be incompatible when a field is no longer @nullable and its serializer doesn't support null" in {
-    val registered = serializerOf(intSer).snapshotConfiguration()
-    val restored   = savepointed[Evolved](serializerOf(nullable(intSer)))
+    val registered = serializerOf(stringSer, intSer).snapshotConfiguration()
+    val restored   = savepointed[Evolved](serializerOf(stringSer, nullable(intSer)))
 
     registered.resolveSchemaCompatibility(restored) shouldBe Symbol("incompatible")
   }
 
   it should "be incompatible when a field becomes @nullable and changes type" in {
-    val registered = serializerOf(nullable(intSer)).snapshotConfiguration()
-    val restored   = savepointed[Evolved](serializerOf(stringSer))
+    val registered = serializerOf(stringSer, nullable(intSer)).snapshotConfiguration()
+    val restored   = savepointed[Evolved](serializerOf(stringSer, stringSer))
 
     registered.resolveSchemaCompatibility(restored) shouldBe Symbol("incompatible")
   }
@@ -142,20 +142,21 @@ class ScalaCaseClassSerializerSnapshotTest extends AnyFlatSpec with Matchers {
     original.resolveSchemaCompatibility(restored) shouldBe Symbol("compatibleAsIs")
   }
 
-  "a field made @nullable" should "be migrated from the old data" in {
+  "a field made @nullable" should "be migrated from the former data" in {
     val from = serializerOf(stringSer, intSer)
     val to   = serializerOf(stringSer, nullable(intSer))
 
     migrated(Evolved("x", 1), from, to) should be(Evolved("x", 1))
   }
 
-  "a field no longer @nullable" should "be migrated from the old data holding null" in {
-    migrated(Evolved(null), from = serializerOf(nullable(stringSer)), to = serializerOf(stringSer)) should be(
-      Evolved(null)
-    )
+  "a field no longer @nullable" should "be migrated from the former data holding null" in {
+    val from = serializerOf(nullable(stringSer), intSer)
+    val to   = serializerOf(stringSer, intSer)
+
+    migrated(Evolved(null, 1), from, to) should be(Evolved(null, 1))
   }
 
-  /** Writes the record with the old serializer, then migrates it to the new serializer the way Flink does. */
+  /** Writes the record with the former serializer, then migrates it to the current serializer as Flink does. */
   private def migrated(
       record: Evolved,
       from: CaseClassSerializer[Evolved],

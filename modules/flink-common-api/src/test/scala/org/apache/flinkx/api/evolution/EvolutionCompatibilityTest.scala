@@ -1,6 +1,7 @@
 package org.apache.flinkx.api.evolution
 
 import org.apache.flink.api.common.typeutils.TypeSerializer
+import org.apache.flink.api.java.typeutils.runtime.NullableSerializer
 import org.apache.flinkx.api.TestUtils
 import org.apache.flinkx.api.TestUtils.{evolutionOf, formerCaseClassSerializer}
 import org.apache.flinkx.api.auto._
@@ -41,6 +42,17 @@ class EvolutionCompatibilityTest extends AnyFlatSpec with Matchers with TestUtil
     val formerSerializer = formerCaseClassSerializer[RenamedCaseClass](
       new AdtEvolution(formerName, 0, classOf[RenamedCaseClass]),
       "a"       -> infoToSer[String],
+      "deleted" -> infoToSer[String]
+    )
+
+    compatibilityWith[RenamedCaseClass](formerSerializer) shouldBe Symbol("compatibleAfterMigration")
+  }
+
+  it should "resolve the schema compatibility of a renamed case class whose field was @nullable as compatible after migration" in {
+    val formerName       = resolveFormerClassName("FormerRenamedCaseClass", classOf[RenamedCaseClass])
+    val formerSerializer = formerCaseClassSerializer[RenamedCaseClass](
+      new AdtEvolution(formerName, 0, classOf[RenamedCaseClass]),
+      "a"       -> NullableSerializer.wrap(infoToSer[String], true),
       "deleted" -> infoToSer[String]
     )
 
