@@ -19,7 +19,10 @@ package org.apache.flinkx.api.serializer
 
 import org.apache.flink.annotation.Internal
 import org.apache.flink.api.common.typeutils.CompositeTypeSerializerSnapshot.OuterSchemaCompatibility
-import org.apache.flink.api.common.typeutils.CompositeTypeSerializerUtil.setNestedSerializersSnapshots
+import org.apache.flink.api.common.typeutils.CompositeTypeSerializerUtil.{
+  constructIntermediateCompatibilityResult,
+  setNestedSerializersSnapshots
+}
 import org.apache.flink.api.common.typeutils.base.array.StringArraySerializer
 import org.apache.flink.api.common.typeutils.{
   CompositeTypeSerializerSnapshot,
@@ -27,6 +30,7 @@ import org.apache.flink.api.common.typeutils.{
   TypeSerializerSchemaCompatibility,
   TypeSerializerSnapshot
 }
+import org.apache.flink.api.java.typeutils.runtime.NullableSerializer.{NullableSerializerSnapshot, checkIfNullSupported}
 import org.apache.flink.api.java.typeutils.runtime.TupleSerializerBase
 import org.apache.flink.core.memory.{DataInputView, DataOutputView}
 import org.apache.flink.types.NullFieldException
@@ -286,11 +290,20 @@ final class ScalaCaseClassSerializerSnapshot[T <: scala.Product](
 
   override private[serializer] def memberNames: Array[String] = fieldNames.getOrElse(Array.empty)
 
+  /** The standard resolution of the parent class, unless a field gains or loses `@nullable`: its data then migrates. */
   override protected def resolveStandardCompatibility(
       former: ScalaCaseClassSerializerSnapshot[T]
-  ): TypeSerializerSchemaCompatibility[T] =
-    // No migration is necessary: use the standard resolution of the parent class
-    super[CompositeTypeSerializerSnapshot].resolveSchemaCompatibility(former)
+  ): TypeSerializerSchemaCompatibility[T] = {
+    val currentFields = getNestedSerializerSnapshots
+    val formerFields  = former.getNestedSerializerSnapshots
+    val fields = currentFields.zip(formerFields).map { case (current, former) => unwrapNullability(current, former) }
+    // The standard resolution rejects a change of arity
+    if (currentFields.length != formerFields.length || !fields.exists(_._3))
+      super[CompositeTypeSerializerSnapshot].resolveSchemaCompatibility(former)
+    else if (constructIntermediateCompatibilityResult[T](fields.map(_._1), fields.map(_._2)).isIncompatible)
+      TypeSerializerSchemaCompatibility.incompatible()
+    else TypeSerializerSchemaCompatibility.compatibleAfterMigration()
+  }
 
   /** `former.evolution` is the ADT evolution of the schema version that the former data was written at. */
   override protected def isEvolutionRequired(former: ScalaCaseClassSerializerSnapshot[T]): Boolean =
@@ -310,10 +323,31 @@ final class ScalaCaseClassSerializerSnapshot[T <: scala.Product](
         val currentFieldSnapshots = getNestedSerializerSnapshots
         migrationPlan.iterator.zipWithIndex.collectFirst {
           case (Former(formerIndex), currentIndex)
-              if isIncompatible(currentFieldSnapshots(currentIndex), formerFieldSnapshots(formerIndex)) =>
+              if isFieldIncompatible(currentFieldSnapshots(currentIndex), formerFieldSnapshots(formerIndex)) =>
             s"Former field '${former.memberNames(formerIndex)}' is incompatible with '${memberNames(currentIndex)}'"
         }
     }
+
+  /** Whether the former snapshot of a field is incompatible with its current one, whatever its `@nullable`. */
+  private def isFieldIncompatible(current: TypeSerializerSnapshot[_], former: TypeSerializerSnapshot[_]): Boolean = {
+    val (currentField, formerField, _) = unwrapNullability(current, former)
+    isIncompatible(currentField, formerField)
+  }
+
+  /** Unwraps the snapshots of a field that gains or loses `@nullable`, and tells whether its data must migrate. */
+  private def unwrapNullability(
+    current: TypeSerializerSnapshot[_],
+    former: TypeSerializerSnapshot[_]
+  ): (TypeSerializerSnapshot[_], TypeSerializerSnapshot[_], Boolean) = (current, former) match {
+    // Made @nullable: the former data holds no null
+    case (nullable: NullableSerializerSnapshot[_], _) if !former.isInstanceOf[NullableSerializerSnapshot[_]] =>
+      (nullable.getNestedSerializerSnapshots()(0), former, true)
+    // No longer @nullable: the former data can hold null, so the current serializer must support it
+    case (_, nullable: NullableSerializerSnapshot[_])
+      if !current.isInstanceOf[NullableSerializerSnapshot[_]] && checkIfNullSupported(current.restoreSerializer()) =>
+      (current, nullable.getNestedSerializerSnapshots()(0), true)
+    case _ => (current, former, false)
+  }
 
   override protected def resolveOuterSchemaCompatibility(
       oldSerializerSnapshot: TypeSerializerSnapshot[T]

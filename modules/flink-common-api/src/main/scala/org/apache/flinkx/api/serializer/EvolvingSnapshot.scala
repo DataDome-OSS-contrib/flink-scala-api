@@ -46,7 +46,7 @@ private[serializer] trait EvolvingSnapshot[T, S <: EvolvingSnapshot[T, S]] exten
     */
   protected def checkMigration(former: S): Option[String]
 
-  /** Resolves the compatibility of `former` with the standard resolution, when no migration is necessary. */
+  /** Resolves the compatibility of `former` with the standard resolution, when no evolution applies. */
   protected def resolveStandardCompatibility(former: S): TypeSerializerSchemaCompatibility[T]
 
   /** Resolves the compatibility of a former snapshot of the same class: compatible after migration if the declared
