@@ -17,9 +17,14 @@ class ConstructorCompatTest extends AnyFlatSpec with Matchers {
     constructor.apply(Array(Int.box(1))) shouldBe Boxed(1)
   }
 
-  it should "append default values for missing parameters" in {
+  // The constructor lookup no longer fills the missing arguments with the case class default values: a field added to
+  // a case class has to be declared with the @added annotation, which is what supplies its default value.
+  it should "throw when an argument is missing, even for a parameter having a default value" in {
     val constructor = ConstructorCompatImpl.lookupConstructor(classOf[DefaultValues])
-    constructor.apply(Array(Int.box(2))) shouldBe DefaultValues(2, "b")
+    val exception   = intercept[IllegalArgumentException] {
+      constructor.apply(Array(Int.box(2)))
+    }
+    exception.getMessage should startWith("wrong number of arguments")
   }
 
   it should "lookup the primary constructor rather than a secondary constructor of another arity" in {
